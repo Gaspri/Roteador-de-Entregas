@@ -1,25 +1,25 @@
 <?php
-// ---------- DADOS ----------
-$fila = [
-    ['codigo' => 'TRK-1042', 'x' => 4, 'y' => 2],
-    // um array por pedido
-];
+require "funcoes.php";
 
-$entregadores = [
-    ['nome' => 'Ana', 'codigo' => 'M-002', 'x' => 7, 'y' => 8],
-    // um array por entregador
-];
+$pedidos = lerPedidos();
+$frota = lerEntregadores();
+$fila = pegarFila($pedidos);
 
-$centralX = 1;
-$centralY = 1;
-$letras = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+// MATRIZ 2D 10x10 (linha = Y, coluna = X)
+$matriz = montarMatriz($pedidos, $frota);
 
-// ---------- FUNÇÃO ----------
-function distancia($x1, $y1, $x2, $y2) {
-    return abs($x1 - $x2) + abs($y1 - $y2);
+$letras = array("A", "B", "C", "D", "E", "F", "G", "H", "I", "J");
+
+// pedidos que ainda não foram entregues (fila + mochilas)
+$pendentes = array();
+foreach ($pedidos as $p) {
+    if ($p["entregador"] !== "#ok") {
+        $pendentes[] = $p;
+    }
 }
 
-$totalMarcadores = 1 + count($fila) + count($entregadores);
+$totalMarcadores = 1 + count($pendentes) + count($frota);
+$pagina = "mapa";
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -33,23 +33,7 @@ $totalMarcadores = 1 + count($fila) + count($entregadores);
 <body>
 <div class="app">
 
-  <aside class="sidebar">
-    <a class="logo" href="painel.php">
-      <span class="logo-ic">🛵</span>
-      <span class="logo-txt">Roteador<b>Entregas</b></span>
-    </a>
-    <nav class="nav" aria-label="Navegação principal">
-      <a href="painel.php">📊 Painel</a>
-      <a href="pedidos.php">📥 Pedidos</a>
-      <a href="entregadores.php">🛵 Entregadores</a>
-      <a href="despacho.php">🚀 Despacho</a>
-      <a href="mapa.php" class="ativo">🗺️ Mapa</a>
-      <a href="busca.php">🔎 Busca</a>
-      <a href="estatisticas.html">📈 Estatísticas</a>
-      <a href="login.html" class="sair">⏻ Sair</a>
-    </nav>
-    <div class="side-foot"><span class="dot ok"></span> Central online · Turno tarde</div>
-  </aside>
+  <?php require "menu.php"; ?>
 
   <main>
     <header class="topbar">
@@ -58,7 +42,7 @@ $totalMarcadores = 1 + count($fila) + count($entregadores);
         <p>Matriz 10×10 · linha = Y · coluna = X · central em Q(1,1)</p>
       </div>
       <div class="user">
-        <span class="tag"><?php echo $totalMarcadores; ?> marcadores</span>
+        <span class="tag"><?= $totalMarcadores ?> marcadores</span>
         <span class="avatar">CS</span>
       </div>
     </header>
@@ -74,73 +58,90 @@ $totalMarcadores = 1 + count($fila) + count($entregadores);
         <div class="mapa-box">
           <div class="eixo-y" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
           <div class="mapa">
-            <?php
-            // central
-            $left = ($centralX - 1) * 10 + 5;
-            $top = ($centralY - 1) * 10 + 5;
-            echo '<span class="mk mk-central" style="left:' . $left . '%;top:' . $top . '%">🏢<i>Central · Q(' . $centralX . ',' . $centralY . ')</i></span>';
-
-            // pedidos
-            foreach ($fila as $pedido) {
-                $left = ($pedido['x'] - 1) * 10 + 5;
-                $top = ($pedido['y'] - 1) * 10 + 5;
-                echo '<span class="mk mk-entrega" style="left:' . $left . '%;top:' . $top . '%">📦<i>' . htmlspecialchars($pedido['codigo']) . '</i></span>';
-            }
-
-            // entregadores
-            foreach ($entregadores as $entregador) {
-                $left = ($entregador['x'] - 1) * 10 + 5;
-                $top = ($entregador['y'] - 1) * 10 + 5;
-                echo '<span class="mk mk-moto" style="left:' . $left . '%;top:' . $top . '%">🛵<i>' . htmlspecialchars($entregador['nome']) . ' · ' . htmlspecialchars($entregador['codigo']) . '</i></span>';
-            }
-            ?>
+            <?php desenharMapa($matriz); ?>
           </div>
           <div class="eixo-x" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span></div>
         </div>
         <div class="legenda">
           <span><i class="chip chip-acc"></i> Central de despacho</span>
-          <span><i class="chip chip-info"></i> Entregador em rota</span>
+          <span><i class="chip chip-info"></i> Entregador (na central ou indo para a próxima entrega)</span>
           <span><i class="chip chip-ok"></i> Ponto de entrega</span>
         </div>
       </section>
 
       <!-- PAINEL LATERAL -->
       <div class="col">
-        <section class="card">     
-            <?php
-            echo '<div class="res-linha"><span>Q(' . $centralX . ',' . $centralY . ') · ' . $letras[$centralX - 1] . $centralY . '</span><b>🏢 Central</b></div>';
 
-            foreach ($entregadores as $entregador) {
-                $x = $entregador['x'];
-                $y = $entregador['y'];
-                echo '<div class="res-linha"><span>Q(' . $x . ',' . $y . ') · ' . $letras[$x - 1] . $y . '</span><b>🛵 ' . htmlspecialchars($entregador['nome']) . '</b></div>';
-            }
-
-            foreach ($fila as $pedido) {
-                $x = $pedido['x'];
-                $y = $pedido['y'];
-                echo '<div class="res-linha"><span>Q(' . $x . ',' . $y . ') · ' . $letras[$x - 1] . $y . '</span><b>📦 ' . htmlspecialchars($pedido['codigo']) . '</b></div>';
-            }
-            ?>
+        <section class="card">
+          <div class="card-head">
+            <h2>📍 Posições</h2>
           </div>
+          <div class="res-linha"><span>Q(1,1) · A1</span><b>🏢 Central</b></div>
+
+          <?php foreach ($matriz as $y => $linha): ?>
+            <?php foreach ($linha as $x => $celula): ?>
+              <?php foreach ($celula as $marcador): ?>
+                <?php if ($marcador["tipo"] != "central"): ?>
+                  <div class="res-linha">
+                    <span>Q(<?= $x ?>,<?= $y ?>) · <?= $letras[$x - 1] . $y ?></span>
+                    <b><?= $marcador["tipo"] == "moto" ? "🛵" : "📦" ?> <?= h($marcador["texto"]) ?></b>
+                  </div>
+                <?php endif; ?>
+              <?php endforeach; ?>
+            <?php endforeach; ?>
+          <?php endforeach; ?>
         </section>
 
         <section class="card">
           <div class="card-head">
-            <div class="distancias">
-            <?php
-            foreach ($fila as $pedido) {
-                $d = distancia($centralX, $centralY, $pedido['x'], $pedido['y']);
-                echo '<div class="res-linha"><span>Central (' . $centralX . ',' . $centralY . ') → ' . htmlspecialchars($pedido['codigo']) . ' (' . $pedido['x'] . ',' . $pedido['y'] . ')</span><b class="mono">' . $d . ' quadras</b></div>';
-            }
-            ?>
+            <h2>🧭 Rota de cada entregador</h2>
           </div>
+          <?php
+          $temRota = false;
+          foreach ($frota as $e) {
+              $mochila = pegarMochila($pedidos, $e["id"]);
+              if (count($mochila) > 0) {
+                  $temRota = true;
+                  // sai da central e entrega do topo da pilha para baixo
+                  $total = 0;
+                  $ax = 1;
+                  $ay = 1;
+                  $caminho = "Central";
+                  for ($n = count($mochila) - 1; $n >= 0; $n--) {
+                      $total = $total + distancia($ax, $ay, $mochila[$n]["x"], $mochila[$n]["y"]);
+                      $ax = $mochila[$n]["x"];
+                      $ay = $mochila[$n]["y"];
+                      $caminho = $caminho . " → " . $mochila[$n]["codigo"];
+                  }
+                  echo '<div class="res-linha"><span>' . h($e["nome"]) . ': ' . h($caminho) . '</span><b class="mono">' . $total . ' quadras</b></div>';
+              }
+          }
+          if (!$temRota) {
+              echo '<p class="vazio">Nenhum entregador em rota.</p>';
+          }
+          ?>
         </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>📐 Distância da central (fila)</h2>
+          </div>
+          <?php foreach ($fila as $p): ?>
+            <div class="res-linha">
+              <span>Central → <?= h($p["codigo"]) ?> (<?= $p["x"] ?>,<?= $p["y"] ?>)</span>
+              <b class="mono"><?= distancia(1, 1, $p["x"], $p["y"]) ?> quadras</b>
+            </div>
+          <?php endforeach; ?>
+          <?php if (count($fila) == 0): ?>
+            <p class="vazio">Fila vazia.</p>
+          <?php endif; ?>
+        </section>
+
       </div>
     </div>
 
     <footer class="rodape">
-      Roteador de Entregas · Frota Urbana ·  Logística 
+      Roteador de Entregas · Frota Urbana · Logística
     </footer>
   </main>
 </div>
