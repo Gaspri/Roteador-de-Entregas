@@ -1,38 +1,100 @@
 <?php
 require "funcoes.php";
 
-function h($t) { return htmlspecialchars($t ?? ""); }
+$erro = "";
 
-$frota = listar("entregadores.txt");
-$proximoId = "M-" . str_pad(count($frota) + 1, 3, "0", STR_PAD_LEFT);
+// Botões da tabela (POST): excluir, pausar e retomar
+if (isset($_POST["acao"]) && isset($_POST["id"])) {
+    $acao = $_POST["acao"];
+    $id = $_POST["id"];
+    $pedidos = lerPedidos();
 
-// Se chegou o formulário (GET), salva e recarrega a página
-if (isset($_GET['nome'])) {
-    salvar("entregadores.txt", [
-        $proximoId,
-        $_GET['nome'],
-        $_GET['tel'] ?? "",
-        $_GET['veiculo'] ?? "Moto",
-        $_GET['status'] ?? "Disponível"
-    ]);
-    header("Location: entregadores.php");
-    exit;
-}
-
-// Se clicou em "Limpar", apaga o arquivo e recarrega a página
-if (isset($_GET['limpar'])) {
-    if (file_exists("entregadores.txt")) {
-        unlink("entregadores.txt");
+    if ($acao == "excluir") {
+        // não deixa excluir quem ainda tem pacote na mochila
+        if (contarMochila($pedidos, $id) > 0) {
+            $erro = "Esse entregador ainda tem pedidos na mochila. Registre as entregas antes de excluir.";
+        } else {
+            $restantes = array();
+            foreach (lerEntregadores() as $e) {
+                if ($e["id"] !== $id) {
+                    $restantes[] = $e;
+                }
+            }
+            gravarEntregadores($restantes);
+            header("Location: entregadores.php");
+            exit;
+        }
     }
-    header("Location: entregadores.php");
-    exit;
+
+    if ($acao == "pausar" || $acao == "retomar") {
+        $frota = lerEntregadores();
+        foreach ($frota as $i => $e) {
+            if ($e["id"] === $id) {
+                if ($acao == "pausar") {
+                    $frota[$i]["status"] = "Em Pausa";
+                } elseif (contarMochila($pedidos, $id) > 0) {
+                    $frota[$i]["status"] = "Em Rota";
+                } else {
+                    $frota[$i]["status"] = "Disponível";
+                }
+            }
+        }
+        gravarEntregadores($frota);
+        header("Location: entregadores.php");
+        exit;
+    }
 }
 
-$classeStatus = [
-    "Disponível" => "b-ok",
-    "Em Rota"    => "b-info",
-    "Em Pausa"   => "b-warn"
-];
+$frota = lerEntregadores();
+$pedidos = lerPedidos();
+$proximoId = proximoIdEntregador($frota);
+
+// Se chegou o formulário (GET), valida, salva e recarrega a página
+if (isset($_GET["nome"])) {
+    $tel = trim($_GET["tel"] ?? "");
+
+    // conta só os números do telefone
+    $digitos = 0;
+    for ($i = 0; $i < strlen($tel); $i++) {
+        if (is_numeric($tel[$i])) {
+            $digitos++;
+        }
+    }
+
+    if ($digitos < 10 || $digitos > 11) {
+        $erro = "Informe um telefone válido, com DDD.";
+    } else {
+        salvar("entregadores.txt", array(
+            $proximoId,
+            $_GET["nome"],
+            $tel,
+            $_GET["veiculo"] ?? "Moto",
+            $_GET["status"] ?? "Disponível"
+        ));
+        header("Location: entregadores.php");
+        exit;
+    }
+}
+
+// Se clicou em "Limpar frota", apaga todos (só se ninguém tiver pacote na mochila)
+if (isset($_GET["limpar"])) {
+    $ocupado = false;
+    foreach ($frota as $e) {
+        if (contarMochila($pedidos, $e["id"]) > 0) {
+            $ocupado = true;
+        }
+    }
+
+    if ($ocupado) {
+        $erro = "Tem entregador com pedidos na mochila. Registre as entregas antes de limpar a frota.";
+    } else {
+        gravarEntregadores(array());
+        header("Location: entregadores.php");
+        exit;
+    }
+}
+
+$pagina = "entregadores";
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -46,29 +108,12 @@ $classeStatus = [
 <body>
 <div class="app">
 
-  <aside class="sidebar">
-    <a class="logo" href="painel.html">
-      <span class="logo-ic">🛵</span>
-      <span class="logo-txt">Roteador<b>Entregas</b></span>
-    </a>
-    <nav class="nav" aria-label="Navegação principal">
-      <a href="painel.html">📊 Painel</a>
-      <a href="pedidos.php">📥 Pedidos</a>
-      <a href="entregadores.php" class="ativo">🛵 Entregadores</a>
-      <a href="despacho.html">🚀 Despacho</a>
-      <a href="mapa.html">🗺️ Mapa</a>
-      <a href="busca.html">🔎 Busca</a>
-      <a href="estatisticas.html">📈 Estatísticas</a>
-      <a href="login.html" class="sair">⏻ Sair</a>
-    </nav>
-    <div class="side-foot"><span class="dot ok"></span> Central online · Turno tarde</div>
-  </aside>
+  <?php require "menu.php"; ?>
 
   <main>
     <header class="topbar">
       <div class="titulo">
         <h1>Entregadores</h1>
-        <p>Cadastro e vetor 1D da frota ($frota[0] … $frota[<?= max(count($frota) - 1, 0) ?>])</p>
       </div>
       <div class="user">
         <span class="tag"><?= count($frota) ?> no vetor</span>
@@ -82,12 +127,17 @@ $classeStatus = [
       <section class="card">
         <div class="card-head">
           <h2>🛵 Novo entregador</h2>
-          <span class="tag">push → próximo índice</span>
         </div>
+
+        <?php if ($erro !== ""): ?>
+          <div class="aviso"><?= h($erro) ?></div>
+        <?php endif; ?>
+
         <form class="form" action="entregadores.php" method="get">
           <div class="fld">
             <label for="nome">Nome completo</label>
-            <input type="text" id="nome" name="nome" placeholder="Ex.: Marina Costa" required>
+            <input type="text" id="nome" name="nome" placeholder="Ex.: Marina Costa" required
+                   value="<?= h($_GET["nome"] ?? "") ?>">
           </div>
           <div class="fld-2">
             <div class="fld">
@@ -96,7 +146,11 @@ $classeStatus = [
             </div>
             <div class="fld">
               <label for="tel">Telefone / WhatsApp</label>
-              <input type="tel" id="tel" name="tel" placeholder="(11) 90000-0000">
+              <input type="tel" id="tel" name="tel" required maxlength="15"
+                     placeholder="(11) 90000-0000"
+                     pattern="\(?\d{2}\)?\s?\d{4,5}-?\d{4}"
+                     title="Digite o DDD e o número, ex: (71) 99999-9999"
+                     value="<?= h($_GET["tel"] ?? "") ?>">
             </div>
           </div>
           <div class="fld-2">
@@ -112,7 +166,6 @@ $classeStatus = [
               <label for="status">Status inicial</label>
               <select id="status" name="status">
                 <option selected>Disponível</option>
-                <option>Em Rota</option>
                 <option>Em Pausa</option>
               </select>
             </div>
@@ -121,7 +174,6 @@ $classeStatus = [
             <button type="submit" class="btn btn-pri">✅ Cadastrar no vetor</button>
             <button type="reset" class="btn btn-ghost">Limpar</button>
           </div>
-          <p class="hint">📌 Cada entregador ocupa um <b>índice do vetor</b> e recebe uma pilha (mochila) própria.</p>
         </form>
       </section>
 
@@ -135,27 +187,42 @@ $classeStatus = [
           <table class="tbl">
             <thead>
               <tr>
-                <th>Índice</th><th>ID</th><th>Nome</th><th>Veículo</th>
-                <th>Mochila</th><th>Status</th><th></th>
+                <th>ID</th><th>Nome</th><th>Telefone</th><th>Veículo</th>
+                <th>Mochila</th><th>Status</th><th></th><th></th>
               </tr>
             </thead>
             <tbody>
               <?php if (count($frota) == 0): ?>
-                <tr><td colspan="7">Nenhum entregador cadastrado ainda.</td></tr>
+                <tr><td colspan="8">Nenhum entregador cadastrado ainda.</td></tr>
               <?php endif; ?>
 
-              <?php foreach ($frota as $i => $linha):
-                $c = array_pad(explode(";", $linha), 5, "");
-                $classe = $classeStatus[$c[4]] ?? "b-ok";
-              ?>
+              <?php foreach ($frota as $e): ?>
                 <tr>
-                  <td class="num mono">[<?= $i ?>]</td>
-                  <td class="mono"><?= h($c[0]) ?></td>
-                  <td><?= h($c[1]) ?></td>
-                  <td><?= h($c[3]) ?></td>
-                  <td class="num">0</td>
-                  <td><span class="b <?= $classe ?>"><?= h($c[4]) ?></span></td>
-                  <td><a class="card-link" href="despacho.html">pilha →</a></td>
+                  <td class="mono"><?= h($e["id"]) ?></td>
+                  <td><?= h($e["nome"]) ?></td>
+                  <td><?= h($e["tel"]) ?></td>
+                  <td><?= h($e["veiculo"]) ?></td>
+                  <td class="num"><?= contarMochila($pedidos, $e["id"]) ?>/<?= CAPACIDADE ?></td>
+                  <td><span class="b <?= classeStatus($e["status"]) ?>"><?= h($e["status"]) ?></span></td>
+                  <td>
+                    <form method="post" action="entregadores.php" style="display:inline;margin:0">
+                      <input type="hidden" name="id" value="<?= h($e["id"]) ?>">
+                      <?php if ($e["status"] === "Em Pausa"): ?>
+                        <input type="hidden" name="acao" value="retomar">
+                        <button type="submit" class="btn btn-ghost" title="Voltar ao trabalho">▶️</button>
+                      <?php else: ?>
+                        <input type="hidden" name="acao" value="pausar">
+                        <button type="submit" class="btn btn-ghost" title="Colocar em pausa">⏸️</button>
+                      <?php endif; ?>
+                    </form>
+                  </td>
+                  <td>
+                    <form method="post" action="entregadores.php" style="display:inline;margin:0">
+                      <input type="hidden" name="id" value="<?= h($e["id"]) ?>">
+                      <input type="hidden" name="acao" value="excluir">
+                      <button type="submit" class="btn btn-ghost" title="Excluir entregador">🗑️</button>
+                    </form>
+                  </td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
@@ -166,12 +233,12 @@ $classeStatus = [
             <a class="btn btn-ghost" href="entregadores.php?limpar=1">🗑️ Limpar frota</a>
           </div>
         <?php endif; ?>
-        <p class="hint" style="margin-top:14px">🧠 O status pode ser alterado pelo painel — o vetor é regravado no arquivo a cada mudança.</p>
+        <p class="hint" style="margin-top:14px">🧠 "Em Rota" e "Disponível" mudam sozinhos conforme a mochila. Use ⏸️ para pausar e ▶️ para voltar — o vetor é regravado no arquivo a cada mudança.</p>
       </section>
     </div>
 
     <footer class="rodape">
-      Roteador de Entregas · Fila FIFO · Pilha LIFO · Matriz 2D · Vetor 1D · Busca & Ordenação — PHP + HTML/CSS, sem JS e sem SQL
+      Roteador de Entregas · Frota Urbana · Logística
     </footer>
   </main>
 </div>
