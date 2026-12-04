@@ -37,3 +37,15 @@
 - [CSS]: Utilizaremos CSS para a estilização do sistema, aplicando regras responsivas para garantir perfeita adaptação a diferentes tamanhos de tela.
 
 - [PHP]: O PHP atuará como a camada de backend responsável por toda a lógica de negócio do sistema. Ele manipulará em memória a fila de pedidos (FIFO), a pilha da mochila dos entregadores (LIFO), a matriz 2D do mapa urbano e o vetor 1D da frota. Além disso, o PHP executará os algoritmos de ordenação de pacotes (por prioridade e distância) e busca linear (por rastreio), processando as requisições e renderizando o painel visual sem dependência de banco de dados SQL ou JavaScript.# roteador-de-entregas-
+
+
+## 📂 Como os dados são guardados
+
+Tudo fica em arquivos de texto (campos separados por `;`), criados sozinhos na primeira vez que você cadastra algo:
+
+- `pedidos.txt`: `codigo;destinatario;endereco;x;y;prioridade;entregador;seq;entreguePor;obs`
+  - `entregador` vazio = pedido na **fila**; `M-001` = pedido na **mochila** do entregador; `#ok` = **entregue**
+  - `seq` = ordem de entrada na mochila (o maior é o topo da pilha)
+- `entregadores.txt`: `id;nome;telefone;veiculo;status`
+
+As funções que leem e gravam esses arquivos ficam todas em `funcoes.php`, e o menu lateral em `menu.php`.

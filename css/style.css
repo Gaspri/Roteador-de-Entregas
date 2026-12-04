@@ -368,3 +368,6 @@ main{padding:26px 30px 40px;display:flex;flex-direction:column;gap:18px;min-widt
   .fld-2{grid-template-columns:1fr}
   .barras{gap:9px;height:190px}
 }
+/* ---------------- AJUSTES FINAIS ---------------- */
+.vazio{color:var(--mut);font-size:13px;padding:10px 0}
+.mt{margin-top:14px}

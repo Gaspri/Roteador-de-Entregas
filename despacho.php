@@ -1,192 +1,109 @@
 <?php
-/*
- * FORMATO (separado por ";"), igual ao que o pedidos.php e o entregadores.php já gravam:
- *
- * pedidos.txt:      codigo;cliente;endereco;x;y;prioridade;entregador;seq
- *   - entregador vazio -> pedido na FILA (FIFO: ordem do arquivo = ordem de chegada)
- *   - entregador = ID  -> pedido na MOCHILA desse entregador (LIFO: maior "seq" = topo)
- *   - entregador = #ok -> pedido já entregue
- *
- * entregadores.txt: id;nome;(livre);veiculo;status
- */
-require_once __DIR__ . '/funcoes.php';   // usa o listar() que você já tem
+require "funcoes.php";
 
-const ARQ_PEDIDOS      = __DIR__ . '/pedidos.txt';
-const ARQ_ENTREGADORES = __DIR__ . '/entregadores.txt';
-const CAPACIDADE       = 3;   // pacotes por mochila
+// ===== AÇÕES =====
 
-// ===== FUNÇÕES =====
-function esc(string $s): string
-{
-    return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
-}
-
-// Regrava o arquivo inteiro (o salvar() do funcoes.php só acrescenta no fim)
-function reescrever(string $arq, array $linhas): void
-{
-    file_put_contents($arq, $linhas ? implode("\n", $linhas) . "\n" : '', LOCK_EX);
-}
-
-function lerPedidos(): array
-{
-    $lista = [];
-    foreach (listar(ARQ_PEDIDOS) as $l) {
-        $c = explode(';', $l);
-        if (count($c) < 6) {
-            continue;
-        }
-        $lista[] = [
-            'codigo' => $c[0], 'cliente' => $c[1], 'endereco' => $c[2],
-            'x' => (int) $c[3], 'y' => (int) $c[4], 'prioridade' => $c[5],
-            'entregador' => $c[6] ?? '', 'seq' => (int) ($c[7] ?? 0),
-        ];
-    }
-    return $lista;
-}
-
-function salvarPedidos(array $pedidos): void
-{
-    reescrever(ARQ_PEDIDOS, array_map(fn($p) => implode(';', [
-        $p['codigo'], $p['cliente'], $p['endereco'], $p['x'], $p['y'],
-        $p['prioridade'], $p['entregador'], $p['seq'],
-    ]), $pedidos));
-}
-
-function lerEntregadores(): array
-{
-    $lista = [];
-    foreach (listar(ARQ_ENTREGADORES) as $l) {
-        $c = explode(';', $l);
-        if (count($c) < 5) {
-            continue;
-        }
-        $lista[] = ['id' => $c[0], 'nome' => $c[1], 'extra' => $c[2], 'veiculo' => $c[3], 'status' => $c[4]];
-    }
-    return $lista;
-}
-
-function salvarEntregadores(array $entregadores): void
-{
-    reescrever(ARQ_ENTREGADORES, array_map(fn($e) => implode(';', [
-        $e['id'], $e['nome'], $e['extra'], $e['veiculo'], $e['status'],
-    ]), $entregadores));
-}
-
-// FIFO: pedidos sem entregador, na ordem do arquivo
-function fila(array $pedidos): array
-{
-    return array_values(array_filter($pedidos, fn($p) => $p['entregador'] === ''));
-}
-
-// LIFO: pedidos do entregador, do fundo (mais antigo) ao topo (mais novo)
-function mochila(array $pedidos, string $id): array
-{
-    $m = array_values(array_filter($pedidos, fn($p) => $p['entregador'] === $id));
-    usort($m, fn($a, $b) => $a['seq'] <=> $b['seq']);
-    return $m;
-}
-
-function podeReceber(array $e, array $pedidos): bool
-{
-    return $e['status'] !== 'Em Pausa' && count(mochila($pedidos, $e['id'])) < CAPACIDADE;
-}
-
-// Deixa o status coerente: Em Rota (com pacotes) ou Disponível (mochila vazia)
-function atualizarStatus(string $id, array $pedidos): void
-{
-    $entregadores = lerEntregadores();
-    foreach ($entregadores as $i => $e) {
-        if ($e['id'] === $id && $e['status'] !== 'Em Pausa') {
-            $entregadores[$i]['status'] = mochila($pedidos, $id) ? 'Em Rota' : 'Disponível';
-        }
-    }
-    salvarEntregadores($entregadores);
-}
-
-// classe CSS e texto da prioridade (aceita "media" ou "Média")
-function prioridade(string $p): array
-{
-    $chave = str_replace(['é', 'É'], 'e', strtolower(trim($p)));
-    $rotulos = ['alta' => 'Alta', 'media' => 'Média', 'baixa' => 'Baixa'];
-    return ['b-' . $chave, $rotulos[$chave] ?? $p];
-}
-
-function despachar(string $id): string
-{
+// DESPACHAR: tira o primeiro da fila (FIFO) e coloca no topo da mochila (push)
+function despachar($idEntregador) {
     $pedidos = lerPedidos();
-    $fila    = fila($pedidos);
-    if (!$fila) {
-        return 'A fila está vazia.';
+    $fila = pegarFila($pedidos);
+
+    if (count($fila) == 0) {
+        return "A fila está vazia.";
     }
 
     foreach (lerEntregadores() as $e) {
-        if ($e['id'] !== $id) {
-            continue;
-        }
-        if (!podeReceber($e, $pedidos)) {
-            return $e['nome'] . ' não está disponível.';
-        }
-
-        $primeiro = array_shift($fila);                       // FIFO: sai da frente da fila
-        $seq      = max(array_column($pedidos, 'seq') ?: [0]) + 1;
-
-        foreach ($pedidos as $i => $p) {
-            if ($p['codigo'] === $primeiro['codigo']) {
-                $pedidos[$i]['entregador'] = $id;             // LIFO: entra no topo da mochila
-                $pedidos[$i]['seq']        = $seq;
-                break;
+        if ($e["id"] === $idEntregador) {
+            if (!podeReceber($e, $pedidos)) {
+                return $e["nome"] . " não está disponível.";
             }
+
+            $primeiro = $fila[0];   // FIFO: o primeiro da fila é o que sai
+
+            // acha o maior seq para o novo pacote ficar no topo da pilha
+            $maiorSeq = 0;
+            foreach ($pedidos as $p) {
+                if ($p["seq"] > $maiorSeq) {
+                    $maiorSeq = $p["seq"];
+                }
+            }
+
+            foreach ($pedidos as $i => $p) {
+                if ($p["codigo"] === $primeiro["codigo"]) {
+                    $pedidos[$i]["entregador"] = $idEntregador;
+                    $pedidos[$i]["seq"] = $maiorSeq + 1;
+                }
+            }
+
+            gravarPedidos($pedidos);
+            atualizarStatus($idEntregador, $pedidos);
+            return "Pedido " . $primeiro["codigo"] . " atribuído a " . $e["nome"] . ".";
         }
-        salvarPedidos($pedidos);
-        atualizarStatus($id, $pedidos);
-        return 'Pedido ' . $primeiro['codigo'] . ' atribuído a ' . $e['nome'] . '.';
     }
 
-    return 'Selecione um entregador.';
+    return "Selecione um entregador.";
 }
 
-function entregar(string $id): string
-{
+// ENTREGAR: tira o pacote do topo da mochila (LIFO / pop)
+function entregar($idEntregador) {
     $pedidos = lerPedidos();
-    $m       = mochila($pedidos, $id);
-    if (!$m) {
-        return 'A mochila está vazia.';
+    $mochila = pegarMochila($pedidos, $idEntregador);
+
+    if (count($mochila) == 0) {
+        return "A mochila está vazia.";
     }
 
-    $topo = array_pop($m);                                    // LIFO: sai o último que entrou
+    $topo = $mochila[count($mochila) - 1];   // LIFO: sai o último que entrou
+
     foreach ($pedidos as $i => $p) {
-        if ($p['codigo'] === $topo['codigo']) {
-            $pedidos[$i]['entregador'] = '#ok';
-            break;
+        if ($p["codigo"] === $topo["codigo"]) {
+            $pedidos[$i]["entregador"] = "#ok";
+            $pedidos[$i]["entreguePor"] = $idEntregador;
         }
     }
-    salvarPedidos($pedidos);
-    atualizarStatus($id, $pedidos);
-    return 'Entrega do pedido ' . $topo['codigo'] . ' registrada.';
+
+    gravarPedidos($pedidos);
+    atualizarStatus($idEntregador, $pedidos);
+    return "Entrega do pedido " . $topo["codigo"] . " registrada.";
 }
 
-// ===== AÇÕES (POST -> redireciona para não repetir ao apertar F5) =====
-session_start();
+// ===== FORMULÁRIOS (POST) =====
+// Depois de agir, redireciona para a página não repetir a ação ao apertar F5
+if (isset($_POST["acao"])) {
+    $id = $_POST["entregador"] ?? "";
+    $aviso = "";
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $id = $_POST['entregador'] ?? '';
-    $_SESSION['aviso'] = match ($_POST['acao'] ?? '') {
-        'despachar' => despachar($id),
-        'entregar'  => entregar($id),
-        default     => '',
-    };
-    header('Location: despacho.php');
+    if ($_POST["acao"] == "despachar") {
+        $aviso = despachar($id);
+    }
+    if ($_POST["acao"] == "entregar") {
+        $aviso = entregar($id);
+    }
+
+    header("Location: despacho.php?aviso=" . urlencode($aviso));
     exit;
 }
 
-$aviso = $_SESSION['aviso'] ?? '';
-unset($_SESSION['aviso']);
+$aviso = $_GET["aviso"] ?? "";
 
-$pedidos      = lerPedidos();
-$entregadores = lerEntregadores();
-$fila         = fila($pedidos);
-$livres       = array_values(array_filter($entregadores, fn($e) => podeReceber($e, $pedidos)));
-$proximo      = $fila[0] ?? null;
+$pedidos = lerPedidos();
+$frota = lerEntregadores();
+$fila = pegarFila($pedidos);
+
+// entregadores que podem receber pacote agora
+$livres = array();
+foreach ($frota as $e) {
+    if (podeReceber($e, $pedidos)) {
+        $livres[] = $e;
+    }
+}
+
+$proximo = null;
+if (count($fila) > 0) {
+    $proximo = $fila[0];
+}
+
+$pagina = "despacho";
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -194,32 +111,19 @@ $proximo      = $fila[0] ?? null;
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Despacho · Roteador de Entregas</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛵</text></svg>">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div class="app">
 
-  <aside class="sidebar">
-    <a class="logo" href="painel.php">
-      <span class="logo-ic">🛵</span>
-      <span class="logo-txt">Roteador<b>Entregas</b></span>
-    </a>
-    <nav class="nav" aria-label="Navegação principal">
-      <a href="painel.php">📊 Painel</a>
-      <a href="pedidos.php">📥 Pedidos</a>
-      <a href="entregadores.php">🛵 Entregadores</a>
-      <a href="despacho.php" class="ativo">🚀 Despacho</a>
-      <a href="mapa.php">🗺️ Mapa</a>
-      <a href="busca.php">🔎 Busca</a>
-      <a href="estatisticas.html">📈 Estatísticas</a>
-      <a href="login.html" class="sair">⏻ Sair</a>
-    </nav>
-  </aside>
+  <?php require "menu.php"; ?>
 
   <main>
     <header class="topbar">
       <div class="titulo">
         <h1>Despacho</h1>
+        <p>O primeiro da fila vai para o topo da mochila · a entrega sai do topo</p>
       </div>
       <div class="user">
         <span class="tag tag-acc">Fila: <?= count($fila) ?> · Livres: <?= count($livres) ?></span>
@@ -227,10 +131,10 @@ $proximo      = $fila[0] ?? null;
       </div>
     </header>
 
-    <?php if ($aviso !== ''): ?>
-      <div class="aviso acc">🚀 <span><?= esc($aviso) ?></span></div>
-    <?php elseif ($proximo): ?>
-      <div class="aviso acc">🚀 <span><?= esc($proximo['codigo']) ?> pronto para atribuição — selecione um entregador disponível.</span></div>
+    <?php if ($aviso !== ""): ?>
+      <div class="aviso acc">🚀 <span><?= h($aviso) ?></span></div>
+    <?php elseif ($proximo !== null): ?>
+      <div class="aviso acc">🚀 <span><?= h($proximo["codigo"]) ?> pronto para atribuição — selecione um entregador disponível.</span></div>
     <?php endif; ?>
 
     <div class="grid g-21">
@@ -243,20 +147,19 @@ $proximo      = $fila[0] ?? null;
         </div>
         <ul class="fila">
           <?php foreach ($fila as $n => $p): ?>
-            <?php [$cls, $rot] = prioridade($p['prioridade']); ?>
-            <li class="fila-item <?= $n === 0 ? 'prox' : '' ?>">
-              <span class="pos"><?= str_pad((string) ($n + 1), 2, '0', STR_PAD_LEFT) ?></span>
+            <li class="fila-item <?= $n == 0 ? 'prox' : '' ?>">
+              <span class="pos"><?= str_pad($n + 1, 2, "0", STR_PAD_LEFT) ?></span>
               <div class="fi-info">
-                <strong class="mono"><?= esc($p['codigo']) ?></strong>
-                <small><?= esc($p['cliente']) ?> · <?= esc($p['endereco']) ?> · Q(<?= $p['x'] ?>,<?= $p['y'] ?>)</small>
+                <strong class="mono"><?= h($p["codigo"]) ?></strong>
+                <small><?= h($p["destinatario"]) ?> · <?= h($p["endereco"]) ?> · Q(<?= $p["x"] ?>,<?= $p["y"] ?>)</small>
               </div>
               <div class="fi-badges">
-                <span class="b <?= esc($cls) ?>"><?= esc($rot) ?></span>
-                <?php if ($n === 0): ?><span class="b b-acc">Próximo</span><?php endif; ?>
+                <span class="b <?= classePrioridade($p["prioridade"]) ?>"><?= nomePrioridade($p["prioridade"]) ?></span>
+                <?php if ($n == 0): ?><span class="b b-acc">Próximo</span><?php endif; ?>
               </div>
             </li>
           <?php endforeach; ?>
-          <?php if (!$fila): ?>
+          <?php if (count($fila) == 0): ?>
             <li class="vazio">Nenhum pedido na fila.</li>
           <?php endif; ?>
         </ul>
@@ -274,60 +177,65 @@ $proximo      = $fila[0] ?? null;
             <input type="hidden" name="acao" value="despachar">
             <?php foreach ($livres as $n => $e): ?>
               <label class="radio-card">
-                <input type="radio" name="entregador" value="<?= esc($e['id']) ?>" <?= $n === 0 ? 'checked' : '' ?>>
+                <input type="radio" name="entregador" value="<?= h($e["id"]) ?>" <?= $n == 0 ? 'checked' : '' ?>>
                 <span class="rc-body">
-                  <span class="avatar sm"><?= esc(strtoupper(substr($e['nome'], 0, 2))) ?></span>
+                  <span class="avatar sm"><?= h(strtoupper(substr($e["nome"], 0, 2))) ?></span>
                   <span class="rc-info">
-                    <strong><?= esc($e['nome']) ?></strong>
-                    <small><?= esc($e['id']) ?> · <?= esc($e['veiculo']) ?> · mochila <?= count(mochila($pedidos, $e['id'])) ?>/<?= CAPACIDADE ?></small>
+                    <strong><?= h($e["nome"]) ?></strong>
+                    <small><?= h($e["id"]) ?> · <?= h($e["veiculo"]) ?> · mochila <?= contarMochila($pedidos, $e["id"]) ?>/<?= CAPACIDADE ?></small>
                   </span>
-                  <span class="b b-ok">Disponível</span>
+                  <span class="b <?= classeStatus($e["status"]) ?>"><?= h($e["status"]) ?></span>
                 </span>
               </label>
             <?php endforeach; ?>
-            <?php if (!$livres): ?>
+            <?php if (count($livres) == 0): ?>
               <p class="vazio">Nenhum entregador disponível.</p>
             <?php endif; ?>
             <div class="acoes mt">
-              <button type="submit" class="btn btn-pri" <?= (!$livres || !$fila) ? 'disabled' : '' ?>>
-                🚀 Despachar <?= $proximo ? esc($proximo['codigo']) : '' ?> (push)
+              <button type="submit" class="btn btn-pri" <?= (count($livres) == 0 || count($fila) == 0) ? 'disabled' : '' ?>>
+                🚀 Despachar <?= $proximo !== null ? h($proximo["codigo"]) : "" ?> (push)
               </button>
             </div>
           </form>
         </section>
 
         <!-- MOCHILAS (LIFO) -->
-        <?php foreach ($entregadores as $e): ?>
-          <?php $m = mochila($pedidos, $e['id']); ?>
-          <?php if (!$m) { continue; } ?>
-          <section class="card">
-            <div class="card-head">
-              <h2>🎒 Mochila (pilha) — <?= esc($e['nome']) ?></h2>
-              <span class="tag">em rota · <?= count($m) ?> pacotes</span>
-            </div>
-            <ol class="pilha">
-              <?php foreach (array_reverse($m) as $n => $p): ?>
-                <?php [$cls, $rot] = prioridade($p['prioridade']); ?>
-                <li class="caixa <?= $n === 0 ? 'topo' : '' ?>">
-                  <?php if ($n === 0): ?><span class="tag-topo">TOPO · SAI PRIMEIRO</span><?php endif; ?>
-                  <div class="fi-info">
-                    <strong class="mono"><?= esc($p['codigo']) ?></strong>
-                    <small><?= esc($p['endereco']) ?> · Q(<?= $p['x'] ?>,<?= $p['y'] ?>)</small>
-                  </div>
-                  <span class="b <?= esc($cls) ?>"><?= esc($rot) ?></span>
-                </li>
-              <?php endforeach; ?>
-            </ol>
-            <form action="despacho.php" method="post" class="acoes mt">
-              <input type="hidden" name="acao" value="entregar">
-              <input type="hidden" name="entregador" value="<?= esc($e['id']) ?>">
-              <button type="submit" class="btn btn-pri">📤 Registrar entrega (pop)</button>
-            </form>
-          </section>
+        <?php foreach ($frota as $e): ?>
+          <?php $m = pegarMochila($pedidos, $e["id"]); ?>
+          <?php if (count($m) > 0): ?>
+            <section class="card">
+              <div class="card-head">
+                <h2>🎒 Mochila (pilha) — <?= h($e["nome"]) ?></h2>
+                <span class="tag"><?= h($e["status"]) ?> · <?= count($m) ?> pacotes</span>
+              </div>
+              <ol class="pilha">
+                <?php for ($n = count($m) - 1; $n >= 0; $n--): ?>
+                  <?php $p = $m[$n]; ?>
+                  <li class="caixa <?= $n == count($m) - 1 ? 'topo' : '' ?>">
+                    <?php if ($n == count($m) - 1): ?><span class="tag-topo">TOPO · SAI PRIMEIRO</span><?php endif; ?>
+                    <div class="fi-info">
+                      <strong class="mono"><?= h($p["codigo"]) ?></strong>
+                      <small><?= h($p["endereco"]) ?> · Q(<?= $p["x"] ?>,<?= $p["y"] ?>)</small>
+                    </div>
+                    <span class="b <?= classePrioridade($p["prioridade"]) ?>"><?= nomePrioridade($p["prioridade"]) ?></span>
+                  </li>
+                <?php endfor; ?>
+              </ol>
+              <form action="despacho.php" method="post" class="acoes mt">
+                <input type="hidden" name="acao" value="entregar">
+                <input type="hidden" name="entregador" value="<?= h($e["id"]) ?>">
+                <button type="submit" class="btn btn-pri">📤 Registrar entrega (pop)</button>
+              </form>
+            </section>
+          <?php endif; ?>
         <?php endforeach; ?>
 
       </div>
     </div>
+
+    <footer class="rodape">
+      Roteador de Entregas · Frota Urbana · Logística
+    </footer>
   </main>
 </div>
 </body>
